@@ -18,7 +18,8 @@
   "demo": false,
   "machine": {
     "symbol": "%M105",
-    "address": 105
+    "address": 105,
+    "label": "Máquina"
   },
   "resets": [
     {
@@ -45,6 +46,7 @@
     {
       "id": "cajas",
       "name": "Contador de cajas",
+      "label": "Cajas",
       "symbol": "%MD134",
       "address": 134,
       "type": "int32"
@@ -52,6 +54,7 @@
     {
       "id": "gpm",
       "name": "GPM",
+      "label": "GPM",
       "symbol": "%MF128",
       "address": 128,
       "type": "float32"
@@ -59,6 +62,7 @@
     {
       "id": "paros",
       "name": "Cantidad de paros",
+      "label": "Paros",
       "symbol": "%MW28",
       "address": 28,
       "type": "uint16"
@@ -66,8 +70,17 @@
     {
       "id": "tiempo_paro",
       "name": "Tiempo en paro",
+      "label": "Tiempo total de paro",
       "symbol": "%MD138",
       "address": 138,
+      "type": "int32"
+    },
+    {
+      "id": "ultimo_paro",
+      "name": "Ultimo paro",
+      "label": "Tiempo de paro por orden min",
+      "symbol": "%MD140",
+      "address": 140,
       "type": "int32"
     }
   ]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.decode import WORD_ORDERS
 
-KNOWN_IDS = ("cajas", "gpm", "paros", "tiempo_paro")
+KNOWN_IDS = ("cajas", "gpm", "paros", "tiempo_paro", "ultimo_paro")
 WIDTHS = {"uint16": 1, "uint32": 2, "int32": 2, "float32": 2}
 
 
@@ -73,6 +73,8 @@ def _validate(data: dict) -> None:
     machine_address = machine.get("address") if isinstance(machine, dict) else None
     if not isinstance(machine_address, int) or machine_address < 0:
         raise ConfigError("machine.address tiene que ser el número del bit %M, desde 0")
+    if isinstance(machine, dict):
+        _check_label(machine, "machine")
     resets = data.get("resets")
     if not isinstance(resets, list) or not resets:
         raise ConfigError("Faltan los bits de reset")
@@ -112,3 +114,12 @@ def _validate(data: dict) -> None:
             raise ConfigError(f"Tipo no soportado en {item.get('id')}")
         if not isinstance(item.get("address"), int) or item["address"] < 0:
             raise ConfigError(f"Dirección inválida en {item.get('id')}")
+        _check_label(item, str(item.get("id")))
+
+
+def _check_label(item: dict, where: str) -> None:
+    if "label" not in item:
+        return
+    label = item.get("label")
+    if not isinstance(label, str) or not label.strip():
+        raise ConfigError(f"{where}.label tiene que ser un texto no vacío")

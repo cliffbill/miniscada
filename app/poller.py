@@ -17,7 +17,7 @@ from app.decode import decode_f32, decode_i32, decode_u16, decode_u32
 log = logging.getLogger("miniscada.poller")
 
 WIDTHS = {"uint16": 1, "uint32": 2, "int32": 2, "float32": 2}
-RAW_KEYS = ("cajas", "gpm", "paros", "tiempo_paro")
+RAW_KEYS = ("cajas", "gpm", "paros", "tiempo_paro", "ultimo_paro")
 
 
 def empty_raw() -> dict:
@@ -243,6 +243,7 @@ def demo_raw() -> dict:
         "gpm": 170.0,
         "paros": 59,
         "tiempo_paro": 98,
+        "ultimo_paro": 12,
         "machine_on": True,
     }
 

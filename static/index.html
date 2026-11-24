@@ -63,9 +63,9 @@
     }
     .mid .label { font-size: 2.5vh; }
     .mid .value { font-size: 9vh; }
-    #cell-gpm, #cell-machine, #cell-paro { grid-column: 1 / -1; }
-    #cell-cajas .value, #cell-paros .value, #cell-paro .value { font-size: 12vh; }
-    .value.empty, #cell-cajas .value.empty, #cell-paros .value.empty, #cell-paro .value.empty { font-size: 8vh; }
+    #cell-gpm, #cell-machine { grid-column: 1 / -1; }
+    #cell-cajas .value, #cell-paros .value, #cell-paro .value, #cell-ultimo .value { font-size: 12vh; }
+    .value.empty, #cell-cajas .value.empty, #cell-paros .value.empty, #cell-paro .value.empty, #cell-ultimo .value.empty { font-size: 8vh; }
     button.reset {
       font: 700 16px "Segoe UI", Arial, sans-serif;
       padding: 10px 12px;
@@ -93,7 +93,9 @@
     button.cell:disabled { cursor: default; }
     #board.stale .cell { background: #e4e4e4; color: #3a3a3a; }
     #cell-paro,
-    #board.stale #cell-paro { background: #c41212; color: #fff; }
+    #board.stale #cell-paro,
+    #cell-ultimo,
+    #board.stale #cell-ultimo { background: #c41212; color: #fff; }
     #open-settings {
       position: fixed;
       right: 12px;
@@ -200,8 +202,12 @@
       <div class="value empty" id="v-paros">—</div>
     </section>
     <section class="cell" id="cell-paro">
-      <div class="label">Tiempo en paro</div>
+      <div class="label">Tiempo total de paro</div>
       <div class="value empty" id="v-paro">—</div>
+    </section>
+    <section class="cell" id="cell-ultimo">
+      <div class="label">Tiempo de paro por orden min</div>
+      <div class="value empty" id="v-ultimo">—</div>
     </section>
   </main>
   <button id="open-settings" type="button">Ajustes</button>
@@ -241,21 +247,44 @@
     const error = document.getElementById("error");
     const saved = document.getElementById("saved");
     let latest = null;
+    const defaultLabels = {
+      gpm: "GPM",
+      machine: "Máquina",
+      cajas: "Cajas",
+      paros: "Paros",
+      tiempo_paro: "Tiempo total de paro",
+      ultimo_paro: "Tiempo de paro por orden min"
+    };
+    const labelNodes = {
+      gpm: document.querySelector("#cell-gpm .label"),
+      machine: document.querySelector("#cell-machine .label"),
+      cajas: document.querySelector("#cell-cajas .label"),
+      paros: document.querySelector("#cell-paros .label"),
+      tiempo_paro: document.querySelector("#cell-paro .label"),
+      ultimo_paro: document.querySelector("#cell-ultimo .label")
+    };
+
+    function applyLabels(snap) {
+      const labels = snap && snap.labels ? snap.labels : {};
+      Object.keys(labelNodes).forEach((key) => {
+        const value = labels[key];
+        labelNodes[key].textContent = typeof value === "string" && value.trim()
+          ? value
+          : defaultLabels[key];
+      });
+    }
 
     function formatNumber(value) {
       if (value === null || value === undefined) return "—";
       const rounded = Math.round(value);
       const sign = rounded < 0 ? "-" : "";
-      return sign + String(Math.abs(rounded)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+      return sign + String(Math.abs(rounded));
     }
 
     function formatGpm(value) {
       if (value === null || value === undefined) return "—";
       const number = Number(value);
-      const sign = number < 0 ? "-" : "";
-      const [whole, frac] = Math.abs(number).toFixed(1).split(".");
-      const miles = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-      return sign + miles + "," + frac;
+      return number.toFixed(1);
     }
 
     function setValue(id, text) {
@@ -267,6 +296,7 @@
 
     function render(snap) {
       latest = snap;
+      applyLabels(snap);
       const waiting = !snap.plc_online || !snap.has_data;
       banner.classList.toggle("demo", Boolean(snap.demo));
       banner.classList.toggle("show", Boolean(snap.demo) || !snap.plc_online);
@@ -276,6 +306,7 @@
       setValue("v-cajas", formatNumber(snap.cajas));
       setValue("v-paros", formatNumber(snap.paros));
       setValue("v-paro", formatNumber(snap.tiempo_paro));
+      setValue("v-ultimo", formatNumber(snap.ultimo_paro));
       const machineKnown = snap.machine_on === true || snap.machine_on === false;
       const machineText = machineKnown ? (snap.machine_on ? "Encendida" : "Apagada") : "—";
       setValue("v-machine", machineText);
