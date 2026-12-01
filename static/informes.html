@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informes</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f4f7f8;
+      color: #111;
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+    header {
+      background: #111;
+      color: #fff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 14px 18px;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    a.back {
+      color: #fff;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    main { padding: 16px 18px 32px; display: grid; gap: 16px; }
+    form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: end;
+      background: #fff;
+      padding: 14px;
+      border-radius: 8px;
+    }
+    label { display: grid; gap: 4px; font-weight: 700; font-size: 14px; }
+    input {
+      font: 600 16px "Segoe UI", Arial, sans-serif;
+      padding: 8px 10px;
+      min-width: 10rem;
+    }
+    button, a.csv {
+      font: 700 16px "Segoe UI", Arial, sans-serif;
+      padding: 10px 14px;
+      border-radius: 6px;
+      text-decoration: none;
+    }
+    button { background: #111; color: #fff; border: 0; cursor: pointer; }
+    a.csv { background: #fff; color: #111; border: 1px solid #111; }
+    section {
+      background: #fff;
+      border-radius: 8px;
+      padding: 14px;
+    }
+    h2 { margin: 0 0 10px; font-size: 18px; }
+    .note { color: #333; margin: 0 0 10px; }
+    .wrap { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td {
+      border-bottom: 1px solid #e4e4e4;
+      padding: 8px 10px;
+      text-align: left;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    th { font-size: 13px; text-transform: uppercase; }
+    #empty { font-weight: 700; margin: 0; }
+    #empty[hidden] { display: none; }
+    #error { color: #c41212; font-weight: 700; min-height: 1.2em; margin: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Informes</h1>
+    <a class="back" href="/">Volver al tablero</a>
+  </header>
+  <main>
+    <form id="filters">
+      <label>Desde
+        <input id="date-from" type="date">
+      </label>
+      <label>Hasta
+        <input id="date-to" type="date">
+      </label>
+      <label>Código de producto
+        <input id="product" type="text" maxlength="80" autocomplete="off">
+      </label>
+      <label>Número de PLC
+        <input id="plc" type="text" inputmode="numeric" maxlength="6" autocomplete="off">
+      </label>
+      <button type="submit">Filtrar</button>
+      <a class="csv" id="csv" href="/api/reports.csv">Descargar CSV</a>
+    </form>
+    <p id="error"></p>
+    <p id="empty" hidden>No hay cierres con ese filtro.</p>
+    <section id="summary-section">
+      <h2>Resumen por producto</h2>
+      <p class="note">Cada total suma la lectura guardada en el cierre. GPM es el valor del momento del cierre, no un promedio de la corrida.</p>
+      <div class="wrap"><table id="summary"></table></div>
+    </section>
+    <section id="detail-section">
+      <h2>Detalle de cierres</h2>
+      <div class="wrap"><table id="detail"></table></div>
+    </section>
+  </main>
+  <script>
+    const error = document.getElementById("error");
+    const empty = document.getElementById("empty");
+    const summary = document.getElementById("summary");
+    const detail = document.getElementById("detail");
+    const summarySection = document.getElementById("summary-section");
+    const detailSection = document.getElementById("detail-section");
+
+    function queryString() {
+      const params = new URLSearchParams();
+      const from = document.getElementById("date-from").value;
+      const to = document.getElementById("date-to").value;
+      const product = document.getElementById("product").value.trim();
+      const plc = document.getElementById("plc").value.trim();
+      if (from) params.set("date_from", from);
+      if (to) params.set("date_to", to);
+      if (product) params.set("product", product);
+      if (plc) params.set("plc", plc);
+      const text = params.toString();
+      return text ? "?" + text : "";
+    }
+
+    function formatByType(type, value) {
+      if (value === null || value === undefined || value === "" || !Number.isFinite(Number(value))) return "—";
+      const number = Number(value);
+      if (type === "float32") return number.toFixed(1);
+      const rounded = Math.round(number);
+      const sign = rounded < 0 ? "-" : "";
+      return sign + String(Math.abs(rounded));
+    }
+
+    function stamp(value) {
+      if (!value) return "—";
+      return String(value).replace("T", " ");
+    }
+
+    function machineText(value) {
+      if (value === true) return "Encendida";
+      if (value === false) return "Apagada";
+      return "—";
+    }
+
+    function cell(text, header) {
+      const node = document.createElement(header ? "th" : "td");
+      node.textContent = text;
+      return node;
+    }
+
+    function variableColumns(rows) {
+      const columns = [];
+      const seen = new Set();
+      rows.forEach((row) => {
+        (row.variables || []).forEach((item) => {
+          if (!item || seen.has(item.id)) return;
+          seen.add(item.id);
+          columns.push({ id: item.id, label: item.label || item.id, type: item.type || "" });
+        });
+      });
+      return columns;
+    }
+
+    function renderSummary(rows) {
+      summary.replaceChildren();
+      const columns = [];
+      const seen = new Set();
+      rows.forEach((row) => {
+        (row.totals || []).forEach((item) => {
+          if (seen.has(item.id)) return;
+          seen.add(item.id);
+          columns.push(item);
+        });
+      });
+      const head = document.createElement("tr");
+      ["Producto", "Cierres"].concat(columns.map((item) => item.label || item.id)).forEach((title) => {
+        head.append(cell(title, true));
+      });
+      summary.append(head);
+      rows.forEach((row) => {
+        const line = document.createElement("tr");
+        const name = row.product_name ? row.product_code + " — " + row.product_name : row.product_code;
+        line.append(cell(name, false));
+        line.append(cell(String(row.closes), false));
+        const byId = {};
+        (row.totals || []).forEach((item) => { byId[item.id] = item; });
+        columns.forEach((column) => {
+          const item = byId[column.id];
+          line.append(cell(item ? formatByType(item.type, item.total) : "—", false));
+        });
+        summary.append(line);
+      });
+    }
+
+    function renderDetail(rows) {
+      detail.replaceChildren();
+      const columns = variableColumns(rows);
+      const head = document.createElement("tr");
+      ["Ingresado", "Reset", "PLC", "IP", "Código", "Nombre", "Descripción", "Máquina"]
+        .concat(columns.map((item) => item.label))
+        .forEach((title) => head.append(cell(title, true)));
+      detail.append(head);
+      rows.forEach((row) => {
+        const line = document.createElement("tr");
+        const byId = {};
+        (row.variables || []).forEach((item) => { byId[item.id] = item; });
+        [
+          stamp(row.entered_at),
+          stamp(row.reset_at),
+          String(row.plc_number),
+          row.plc_ip || "—",
+          row.product_code || "—",
+          row.product_name || "—",
+          row.product_description || "—",
+          machineText(row.machine_on)
+        ].forEach((text) => line.append(cell(text, false)));
+        columns.forEach((column) => {
+          const item = byId[column.id];
+          line.append(cell(item ? formatByType(item.type || column.type, item.value) : "—", false));
+        });
+        detail.append(line);
+      });
+    }
+
+    async function loadReport(event) {
+      if (event) event.preventDefault();
+      error.textContent = "";
+      const query = queryString();
+      document.getElementById("csv").href = "/api/reports.csv" + query;
+      const response = await fetch("/api/reports" + query);
+      const payload = await response.json();
+      if (!response.ok) {
+        error.textContent = payload.detail || "No se pudo consultar.";
+        return;
+      }
+      const rows = payload.rows || [];
+      const grouped = payload.summary || [];
+      const none = rows.length === 0;
+      empty.hidden = !none;
+      summarySection.hidden = none;
+      detailSection.hidden = none;
+      if (!none) {
+        renderSummary(grouped);
+        renderDetail(rows);
+      }
+    }
+
+    document.getElementById("filters").addEventListener("submit", (event) => {
+      loadReport(event).catch(() => {
+        error.textContent = "No se pudo consultar.";
+      });
+    });
+    loadReport().catch(() => {
+      error.textContent = "No se pudo consultar.";
+    });
+  </script>
+</body>
+</html>

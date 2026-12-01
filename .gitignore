@@ -4,4 +4,5 @@ __pycache__/
 logs/
 build/
 dist/
+datos/
 *.tmp

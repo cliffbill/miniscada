@@ -12,11 +12,13 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from app.config_store import ConfigStore
 from app.poller import Poller
+from app.production import ProductionError, close_production
+from app.repository import Repository, RepositoryError
 from app.snapshot import build_snapshot
 
 def _runtime_dir() -> Path:
@@ -34,8 +36,10 @@ def _bundle_dir() -> Path:
 ROOT = _runtime_dir()
 CONFIG_PATH = ROOT / "config.json"
 STATIC = _bundle_dir() / "static" / "index.html"
+INFORMES = _bundle_dir() / "static" / "informes.html"
 IMG_DIR = ROOT / "img"
 LOG_DIR = ROOT / "logs"
+DB_PATH = ROOT / "datos" / "miniscada.db"
 
 log = logging.getLogger("miniscada")
 
@@ -50,6 +54,12 @@ class SettingsIn(BaseModel):
 
 class ResetIn(BaseModel):
     id: str
+
+
+class ProductIn(BaseModel):
+    code: str = ""
+    name: str = ""
+    description: str = ""
 
 
 class Hub:
@@ -88,12 +98,19 @@ def setup_logging() -> None:
 
 
 store = ConfigStore(CONFIG_PATH)
+repository = Repository(DB_PATH)
 hub = Hub()
 poller: Poller
 
 
+def current_payload(raw: dict | None = None) -> dict:
+    if raw is None:
+        raw = poller.snapshot_raw()
+    return build_snapshot(raw, store.get(), repository.get_open_run())
+
+
 def publish(raw: dict) -> None:
-    payload = build_snapshot(raw, store.get())
+    payload = current_payload(raw)
     loop = hub.loop
     if loop is not None and loop.is_running():
         asyncio.run_coroutine_threadsafe(hub.broadcast(payload), loop)
@@ -113,6 +130,10 @@ async def lifespan(app: FastAPI):
     yield
     poller.stop()
     thread.join(timeout=3)
+    try:
+        repository.checkpoint()
+    except Exception:
+        log.warning("No se pudo cerrar la base", exc_info=True)
 
 
 app = FastAPI(title="MiniScada", lifespan=lifespan)
@@ -125,7 +146,7 @@ def health() -> dict:
 
 @app.get("/api/snapshot")
 def snapshot() -> dict:
-    return build_snapshot(poller.snapshot_raw(), store.get())
+    return current_payload()
 
 
 @app.post("/api/settings")
@@ -156,9 +177,64 @@ async def save_settings(body: SettingsIn) -> dict:
         poller.show_demo()
     elif was_demo:
         poller.clear_demo()
-    payload = build_snapshot(poller.snapshot_raw(), store.get())
+    payload = current_payload()
     await hub.broadcast(payload)
     return payload
+
+
+@app.post("/api/product")
+async def start_product(body: ProductIn) -> dict:
+    try:
+        repository.start_run(body.code, body.name, body.description)
+    except RepositoryError as exc:
+        status = 400 if "obligatorio" in str(exc) or "largo" in str(exc) else 409
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    log.info("Producto iniciado")
+    payload = current_payload()
+    await hub.broadcast(payload)
+    return payload
+
+
+@app.post("/api/production/close")
+async def close_open_production() -> dict:
+    cfg = store.get()
+    raw = poller.snapshot_raw()
+    try:
+        row_id = await asyncio.to_thread(close_production, repository, raw, cfg, poller.pulse_many)
+    except ProductionError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    except Exception as exc:
+        log.warning("Cierre fallido: %s", exc)
+        raise HTTPException(status_code=500, detail="No se pudo guardar el cierre.") from exc
+    log.info("Producción cerrada, fila %s", row_id)
+    payload = current_payload()
+    await hub.broadcast(payload)
+    return payload
+
+
+@app.get("/api/reports")
+def reports(date_from: str = "", date_to: str = "", product: str = "", plc: str = "") -> dict:
+    try:
+        return repository.search(date_from, date_to, product, plc)
+    except RepositoryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/reports.csv")
+def reports_csv(date_from: str = "", date_to: str = "", product: str = "", plc: str = "") -> Response:
+    try:
+        found = repository.search(date_from, date_to, product, plc)
+    except RepositoryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    text = repository.to_csv(found["rows"])
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": "attachment; filename=informes.csv",
+            "Cache-Control": "no-cache",
+        },
+    )
 
 
 @app.post("/api/reset")
@@ -180,7 +256,7 @@ async def reset_counter(body: ResetIn) -> dict:
         log.warning("Reset fallido: %s", exc)
         raise HTTPException(status_code=502, detail=f"No se pudo escribir %M{address}.") from exc
     log.info("Reset %s en %%M%s", match["name"], address)
-    payload = build_snapshot(poller.snapshot_raw(), store.get())
+    payload = current_payload()
     await hub.broadcast(payload)
     return payload
 
@@ -190,7 +266,7 @@ async def websocket_endpoint(socket: WebSocket) -> None:
     await socket.accept()
     hub.clients.add(socket)
     try:
-        await socket.send_text(json.dumps(build_snapshot(poller.snapshot_raw(), store.get())))
+        await socket.send_text(json.dumps(current_payload()))
         while True:
             await socket.receive_text()
     except WebSocketDisconnect:
@@ -202,6 +278,11 @@ async def websocket_endpoint(socket: WebSocket) -> None:
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/informes")
+def informes() -> FileResponse:
+    return FileResponse(INFORMES, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/img/{name}")

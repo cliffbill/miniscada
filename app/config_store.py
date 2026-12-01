@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from copy import deepcopy
 from pathlib import Path
 
 from app.decode import WORD_ORDERS
 
-KNOWN_IDS = ("cajas", "gpm", "paros", "tiempo_paro", "ultimo_paro")
 WIDTHS = {"uint16": 1, "uint32": 2, "int32": 2, "float32": 2}
+_ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
+MAX_VARIABLES = 10
 
 
 class ConfigError(Exception):
@@ -91,6 +93,10 @@ def _validate(data: dict) -> None:
             raise ConfigError(f"Dirección inválida en el reset {reset_id}")
     if order not in WORD_ORDERS:
         raise ConfigError("plc.word_order tiene que ser ABCD o CDAB")
+    if "number" in data["plc"]:
+        number = data["plc"]["number"]
+        if isinstance(number, bool) or not isinstance(number, int) or number < 0:
+            raise ConfigError("plc.number tiene que ser un entero desde 0")
     if not isinstance(gap, int) or not 1 <= gap <= 3600:
         raise ConfigError("plc.stop_gap_seconds tiene que ser un entero de 1 a 3600")
     if not isinstance(green, int) or not isinstance(red, int):
@@ -103,18 +109,24 @@ def _validate(data: dict) -> None:
         raise ConfigError("show_promedio tiene que ser true o false")
     if not variables:
         raise ConfigError("config.json no tiene variables")
+    if len(variables) > MAX_VARIABLES:
+        raise ConfigError("Se permiten hasta 10 variables")
     ids = [item.get("id") for item in variables]
     if len(ids) != len(set(ids)):
         raise ConfigError("Hay una variable repetida")
-    unknown = [name for name in ids if name not in KNOWN_IDS]
-    if unknown:
-        raise ConfigError(f"Variable desconocida: {', '.join(str(name) for name in unknown)}")
     for item in variables:
+        ident = item.get("id")
+        if not isinstance(ident, str) or _ID.fullmatch(ident) is None:
+            raise ConfigError(f"Id inválido: {ident}")
         if item.get("type") not in WIDTHS:
-            raise ConfigError(f"Tipo no soportado en {item.get('id')}")
-        if not isinstance(item.get("address"), int) or item["address"] < 0:
-            raise ConfigError(f"Dirección inválida en {item.get('id')}")
-        _check_label(item, str(item.get("id")))
+            raise ConfigError(f"Tipo no soportado en {ident}")
+        if isinstance(item.get("address"), bool) or not isinstance(item.get("address"), int) or item["address"] < 0:
+            raise ConfigError(f"Dirección inválida en {ident}")
+        if "enabled" in item and not isinstance(item.get("enabled"), bool):
+            raise ConfigError(f"{ident}.enabled tiene que ser true o false")
+        if "always_red" in item and not isinstance(item.get("always_red"), bool):
+            raise ConfigError(f"{ident}.always_red tiene que ser true o false")
+        _check_label(item, ident)
 
 
 def _check_label(item: dict, where: str) -> None:

@@ -5,7 +5,8 @@
     "unit_id": 1,
     "poll_ms": 500,
     "word_order": "CDAB",
-    "stop_gap_seconds": 10
+    "stop_gap_seconds": 10,
+    "number": 1
   },
   "server": {
     "host": "0.0.0.0",
@@ -49,7 +50,9 @@
       "label": "Cajas",
       "symbol": "%MD134",
       "address": 134,
-      "type": "int32"
+      "type": "int32",
+      "enabled": true,
+      "always_red": false
     },
     {
       "id": "gpm",
@@ -57,7 +60,9 @@
       "label": "GPM",
       "symbol": "%MF128",
       "address": 128,
-      "type": "float32"
+      "type": "float32",
+      "enabled": true,
+      "always_red": false
     },
     {
       "id": "paros",
@@ -65,7 +70,9 @@
       "label": "Paros",
       "symbol": "%MW28",
       "address": 28,
-      "type": "uint16"
+      "type": "uint16",
+      "enabled": true,
+      "always_red": false
     },
     {
       "id": "tiempo_paro",
@@ -73,7 +80,9 @@
       "label": "Tiempo total de paro",
       "symbol": "%MD138",
       "address": 138,
-      "type": "int32"
+      "type": "int32",
+      "enabled": true,
+      "always_red": true
     },
     {
       "id": "ultimo_paro",
@@ -81,7 +90,54 @@
       "label": "Tiempo de paro por orden min",
       "symbol": "%MD140",
       "address": 140,
-      "type": "int32"
+      "type": "int32",
+      "enabled": true,
+      "always_red": true
+    },
+    {
+      "id": "v6",
+      "name": "Variable 6",
+      "label": "Variable 6",
+      "address": 0,
+      "type": "int32",
+      "enabled": false,
+      "always_red": false
+    },
+    {
+      "id": "v7",
+      "name": "Variable 7",
+      "label": "Variable 7",
+      "address": 0,
+      "type": "int32",
+      "enabled": false,
+      "always_red": false
+    },
+    {
+      "id": "v8",
+      "name": "Variable 8",
+      "label": "Variable 8",
+      "address": 0,
+      "type": "int32",
+      "enabled": false,
+      "always_red": false
+    },
+    {
+      "id": "v9",
+      "name": "Variable 9",
+      "label": "Variable 9",
+      "address": 0,
+      "type": "int32",
+      "enabled": false,
+      "always_red": false
+    },
+    {
+      "id": "v10",
+      "name": "Variable 10",
+      "label": "Variable 10",
+      "address": 0,
+      "type": "int32",
+      "enabled": false,
+      "always_red": false
     }
   ]
 }

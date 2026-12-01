@@ -18,6 +18,18 @@ log = logging.getLogger("miniscada.poller")
 
 WIDTHS = {"uint16": 1, "uint32": 2, "int32": 2, "float32": 2}
 RAW_KEYS = ("cajas", "gpm", "paros", "tiempo_paro", "ultimo_paro")
+_DEMO_SAMPLES = {
+    "cajas": 16935,
+    "gpm": 170.0,
+    "paros": 59,
+    "tiempo_paro": 98,
+    "ultimo_paro": 12,
+}
+
+
+def enabled_variables(variables: list[dict]) -> list[dict]:
+    """El poller solo lee las variables habilitadas."""
+    return [item for item in variables if isinstance(item, dict) and item.get("enabled", True)]
 
 
 def empty_raw() -> dict:
@@ -25,6 +37,7 @@ def empty_raw() -> dict:
         "plc_online": False,
         "has_data": False,
         "timestamp": None,
+        "values": {},
     }
     for key in RAW_KEYS:
         raw[key] = None
@@ -75,7 +88,7 @@ class Poller:
         self._lock = threading.Lock()
         self._raw = empty_raw()
         self._write_pending = False
-        self._write_address = 0
+        self._write_addresses: list[int] = []
         self._write_done: threading.Event | None = None
         self._write_error: Exception | None = None
 
@@ -92,15 +105,22 @@ class Poller:
 
     def pulse(self, address: int, timeout: float = 5.0) -> None:
         """Pulso corto: %M en 1 y enseguida en 0. No deja el bit activado."""
+        self.pulse_many([int(address)], timeout=timeout)
+
+    def pulse_many(self, addresses: list[int], timeout: float = 15.0) -> None:
+        """Un ciclo: cada bobina a 1, unos 150 ms, y de vuelta a 0."""
         if self._demo_enabled():
             raise RuntimeError("simulación")
+        cleaned = [int(address) for address in addresses]
+        if not cleaned:
+            return
         done = threading.Event()
         with self._lock:
             if self._write_pending:
                 raise RuntimeError("ya hay una escritura en curso")
             self._write_done = done
             self._write_error = None
-            self._write_address = int(address)
+            self._write_addresses = cleaned
             self._write_pending = True
         self._wake.set()
         if not done.wait(timeout):
@@ -113,7 +133,7 @@ class Poller:
             raise error
 
     def show_demo(self) -> dict:
-        raw = demo_raw()
+        raw = demo_raw(self.variables)
         with self._lock:
             self._raw = raw
         self.on_update(dict(raw))
@@ -144,7 +164,7 @@ class Poller:
                     log.info("Simulación activa, sin leer el PLC")
                 was_demo = True
                 was_online = False
-                raw = demo_raw()
+                raw = demo_raw(self.variables)
                 with self._lock:
                     self._raw = raw
                 self.on_update(dict(raw))
@@ -159,15 +179,20 @@ class Poller:
                     if not client.connect():
                         raise ConnectionError(f"sin conexión a {self.host}:{self.port}")
                 wrote = self._service_reset(client)
-                start, count = register_span(self.variables)
-                registers = _read_range(client, start, count, self.unit_id)
-                decoded = decode_block(registers, start, self.variables, self.word_order)
+                active = enabled_variables(self.variables)
+                if active:
+                    start, count = register_span(active)
+                    registers = _read_range(client, start, count, self.unit_id)
+                    decoded = decode_block(registers, start, active, self.word_order)
+                else:
+                    decoded = {}
                 machine_on = _read_coil(client, self.machine_address, self.unit_id)
                 raw = {
                     "plc_online": True,
                     "has_data": True,
                     "timestamp": _now(),
                     "machine_on": machine_on,
+                    "values": decoded,
                     **{key: decoded.get(key) for key in RAW_KEYS},
                 }
                 with self._lock:
@@ -204,17 +229,18 @@ class Poller:
     def _service_reset(self, client: ModbusTcpClient) -> bool:
         with self._lock:
             pending = self._write_pending
-            address = self._write_address
+            addresses = list(self._write_addresses)
         if not pending:
             return False
         try:
-            _write_coil(client, address, True, self.unit_id)
-            time.sleep(0.15)
-            _write_coil(client, address, False, self.unit_id)
+            for address in addresses:
+                _write_coil(client, address, True, self.unit_id)
+                time.sleep(0.15)
+                _write_coil(client, address, False, self.unit_id)
+                log.info("Reset: pulso en %%M%s", address)
         except Exception as exc:
             self._finish_write(exc)
             return False
-        log.info("Reset: pulso en %%M%s", address)
         return True
 
     def _finish_write(self, error: Exception | None) -> None:
@@ -234,18 +260,31 @@ class Poller:
             return dict(self._raw)
 
 
-def demo_raw() -> dict:
-    return {
+def demo_raw(variables: list[dict] | None = None) -> dict:
+    if variables is None:
+        values = dict(_DEMO_SAMPLES)
+    else:
+        values = {}
+        for item in enabled_variables(variables):
+            ident = item.get("id")
+            if not isinstance(ident, str):
+                continue
+            if ident in _DEMO_SAMPLES:
+                values[ident] = _DEMO_SAMPLES[ident]
+            elif item.get("type") == "float32":
+                values[ident] = 0.0
+            else:
+                values[ident] = 0
+    raw = {
         "plc_online": True,
         "has_data": True,
         "timestamp": _now(),
-        "cajas": 16935,
-        "gpm": 170.0,
-        "paros": 59,
-        "tiempo_paro": 98,
-        "ultimo_paro": 12,
         "machine_on": True,
+        "values": values,
     }
+    for key in RAW_KEYS:
+        raw[key] = values.get(key)
+    return raw
 
 
 def _now() -> str:
